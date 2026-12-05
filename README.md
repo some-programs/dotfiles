@@ -243,6 +243,26 @@ selects:
 are not files, so a path selects them only together with their whole
 repository. An argument that selects nothing is an error.
 
+### Cleaning Up Stale Dotfiles
+
+`dotfiles clean [-apply] [-dangling] [-dangling.depth N] [repo...]` finds and
+removes stale dotfile artifacts. When no target flag is given, all default
+targets (`-dangling`) are checked:
+
+```sh
+dotfiles clean                              # preview dangling symlinks (depth 3)
+dotfiles clean -apply                       # delete them and prune empty parent dirs
+dotfiles clean -dangling.depth 2 -apply     # limit walk depth (0 = known parent dirs only)
+dotfiles clean -apply base                  # clean symlinks pointing into repo "base" only
+```
+
+By default `clean` is a dry run and requires `-apply` to delete anything
+(global `-dry-run` always overrides `-apply`). `-dangling` walks `-dst` up to
+`-dangling.depth` levels (default `3`) without crossing filesystem boundaries
+or following symlinked directories, skipping `.git` and `-repos`, plus any
+deeper parent directories targeted by active repositories. Pass global `-v`
+to print every directory scanned.
+
 ### Path Lookup with which
 
 `dotfiles which <path...>` prints the source file in a repository for a
