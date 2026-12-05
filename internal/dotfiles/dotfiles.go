@@ -71,6 +71,7 @@ func (d *Dotfiles) Run(stdout, stderr io.Writer, args []string) error {
 		fmt.Fprintf(stderr, "\nCommands:\n")
 		fmt.Fprintf(stderr, "  install, i [repo|path...]  Synchronize dotfiles (create symlinks), or only part of them (see install -h)\n")
 		fmt.Fprintf(stderr, "  plan [repo|path...]  Print synchronization plan without taking action\n")
+		fmt.Fprintf(stderr, "  clean [-apply] [-dangling] [-dangling.depth N] [repo...]  Find and remove stale dotfiles (see clean -h)\n")
 		fmt.Fprintf(stderr, "  which [options] <path...>  Print the source or destination path of dotfile targets\n")
 		fmt.Fprintf(stderr, "  push      Run git push on all repos in parallel\n")
 		fmt.Fprintf(stderr, "  publish   Run git push publish on all repos in parallel\n")
@@ -118,7 +119,9 @@ func (d *Dotfiles) Run(stdout, stderr io.Writer, args []string) error {
 	}
 
 	if err := d.discoverRepos(); err != nil {
-		return err
+		if !(command == "clean" && errors.Is(err, errNoRepos)) {
+			return err
+		}
 	}
 
 	switch command {
@@ -172,6 +175,13 @@ func (d *Dotfiles) Run(stdout, stderr io.Writer, args []string) error {
 			cmd = d.PlanCommand
 		}
 		if err := cmd(remainingArgs[1:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+	case "clean":
+		if err := d.CleanCommand(remainingArgs[1:]); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return nil
 			}
@@ -235,6 +245,8 @@ func envVarName(name string) string {
 	return envVarPrefix + "_" + strings.NewReplacer("-", "_", ".", "_", "/", "_").Replace(strings.ToUpper(name))
 }
 
+var errNoRepos = errors.New("no repositories found or specified")
+
 func (d *Dotfiles) discoverRepos() error {
 	if d.RepoList != "" {
 		d.repos = strings.Split(d.RepoList, ",")
@@ -245,7 +257,7 @@ func (d *Dotfiles) discoverRepos() error {
 	entries, err := os.ReadDir(dotfilesSrc)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return errors.New("no repositories found or specified")
+			return errNoRepos
 		}
 		return err
 	}
@@ -257,7 +269,7 @@ func (d *Dotfiles) discoverRepos() error {
 	}
 
 	if len(d.repos) == 0 {
-		return errors.New("no repositories found or specified")
+		return errNoRepos
 	}
 	return nil
 }

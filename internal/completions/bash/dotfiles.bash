@@ -268,7 +268,7 @@ _dotfiles()
             local global_opts="-copy --copy -dry-run --dry-run -dst --dst -f -overwrite-skipped --overwrite-skipped -repos --repos -repository --repository -theme --theme -v -h --help"
             COMPREPLY=( $(compgen -W "${global_opts}" -- "${cur}") )
         else
-            local commands="install i plan which push publish pull status s diff d magit log repos theme pathenv lint doc self-update version completion"
+            local commands="install i plan clean which push publish pull status s diff d magit log repos theme pathenv lint doc self-update version completion"
             COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
         fi
         return 0
@@ -373,6 +373,16 @@ _dotfiles()
         doc)
             local topics="toc theme pathenv repositories vars git template starlark script appendices options"
             COMPREPLY=( $(compgen -W "${topics}" -- "${cur}") )
+            return 0
+            ;;
+        clean)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "-apply --apply -dangling --dangling -dangling.depth --dangling.depth -h --help" -- "${cur}") )
+            else
+                local repos
+                repos="$(__dotfiles_repos "$repos_dir_arg")"
+                COMPREPLY=( $(compgen -W "${repos}" -- "${cur}") )
+            fi
             return 0
             ;;
         plan)
