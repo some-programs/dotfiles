@@ -35,7 +35,9 @@ func (g *GoInstallAction) Run() error {
 		return fmt.Errorf("no go files in %s", dirPath)
 	}
 
-	cmd := exec.Command("go", "install", ".")
+	// Disable VCS stamping so unrelated edits in the enclosing dotfiles
+	// repository don't invoke git or invalidate the build cache.
+	cmd := exec.Command("go", "install", "-buildvcs=false", ".")
 	cmd.Dir = dirPath
 	prefix := fmt.Sprintf("[%s] go install %s: ", filepath.Base(g.SrcRoot), g.Path)
 	cmd.Stdout = newPrefixWriter(os.Stdout, prefix)

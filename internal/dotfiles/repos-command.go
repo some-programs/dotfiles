@@ -147,7 +147,7 @@ func (d *Dotfiles) ReposFixCommand() {
 func (d *Dotfiles) fixAll(set *repoSet) {
 	for _, e := range d.repoEntries(set) {
 		if e.cloned && e.listed {
-			d.runActions(d.fixActions(set, e))
+			d.runRepoActions(d.fixActions(set, e))
 		}
 	}
 }
@@ -273,8 +273,8 @@ func cloneArgs(remote, url, dst string) []string {
 	return []string{"clone", "-q", "-o", remote, url, dst}
 }
 
-// runActions runs actions in order, or only prints them in dry-run mode.
-func (d *Dotfiles) runActions(actions []Action) {
+// runRepoActions runs repository actions in order, or only prints them in dry-run mode.
+func (d *Dotfiles) runRepoActions(actions []Action) {
 	for _, a := range actions {
 		if d.DryRun {
 			fmt.Fprintf(d.Stdout, "plan: %s\n", a)

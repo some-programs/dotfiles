@@ -4,9 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
+
+const maxGoInstallWorkers = 6
 
 // InstallCommand runs dotfiles install: it runs the actions of every
 // repository, or only those that its arguments select.
@@ -99,11 +103,11 @@ func (d *Dotfiles) sync(isPlan bool, showDiff bool, sel selection, event string)
 		}
 	}
 
-	for _, script := range all {
-		if isPlan {
-			fmt.Fprintf(d.Stdout, "plan: %s\n", script.String())
+	if isPlan {
+		for _, action := range all {
+			fmt.Fprintf(d.Stdout, "plan: %s\n", action.String())
 			if showDiff {
-				if differ, ok := script.(Differ); ok {
+				if differ, ok := action.(Differ); ok {
 					diff, err := differ.Diff()
 					if err != nil {
 						fmt.Fprintf(d.Stderr, "diff error: %v\n", err)
@@ -112,16 +116,77 @@ func (d *Dotfiles) sync(isPlan bool, showDiff bool, sel selection, event string)
 					}
 				}
 			}
-			continue
 		}
+		return
+	}
+
+	d.runActionsParallel(allGoInstall, maxGoInstallWorkers)
+	for _, action := range slices.Concat(allPreScripts, allActions, allPostScripts) {
+		d.runAction(action)
+	}
+}
+
+func (d *Dotfiles) runAction(action Action) {
+	if d.Verbose {
+		fmt.Fprintf(d.Stdout, "%s\n", action.String())
+	}
+	if err := action.Run(); err != nil {
 		if d.Verbose {
-			fmt.Fprintf(d.Stdout, "%s\n", script.String())
+			fmt.Fprintf(d.Stderr, "error: %v\n", err)
 		}
-		if err := script.Run(); err != nil {
-			if d.Verbose {
-				fmt.Fprintf(d.Stderr, "error: %v\n", err)
+		d.collectErr(fmt.Errorf("%s: %w", action.String(), err))
+	}
+}
+
+// runActionsParallel runs actions concurrently using a bounded worker pool
+// capped at maxWorkers (and GOMAXPROCS). Errors are collected in the original
+// action order.
+func (d *Dotfiles) runActionsParallel(actions []Action, maxWorkers int) {
+	if len(actions) == 0 {
+		return
+	}
+	workers := min(len(actions), max(1, maxWorkers), max(1, runtime.GOMAXPROCS(0)))
+	if workers <= 1 {
+		for _, a := range actions {
+			d.runAction(a)
+		}
+		return
+	}
+
+	errs := make([]error, len(actions))
+	jobs := make(chan int, len(actions))
+	for i := range actions {
+		jobs <- i
+	}
+	close(jobs)
+
+	var outMu sync.Mutex
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for i := range jobs {
+				a := actions[i]
+				if d.Verbose {
+					outMu.Lock()
+					fmt.Fprintf(d.Stdout, "%s\n", a.String())
+					outMu.Unlock()
+				}
+				if err := a.Run(); err != nil {
+					if d.Verbose {
+						outMu.Lock()
+						fmt.Fprintf(d.Stderr, "error: %s: %v\n", a.String(), err)
+						outMu.Unlock()
+					}
+					errs[i] = fmt.Errorf("%s: %w", a.String(), err)
+				}
 			}
-			d.collectErr(fmt.Errorf("%s: %w", script.String(), err))
+		})
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		if err != nil {
+			d.collectErr(err)
 		}
 	}
 }
