@@ -27,6 +27,11 @@ type TemplateAction struct {
 	Force            bool
 	OverwriteSkipped bool
 	Eval             evalContext
+	installed        []InstallRecord
+}
+
+func (t *TemplateAction) InstalledRecords() []InstallRecord {
+	return t.installed
 }
 
 func (t *TemplateAction) DstAbsolutePath() string {
@@ -46,6 +51,7 @@ func (t *TemplateAction) String() string {
 }
 
 func (t *TemplateAction) Run() error {
+	t.installed = nil
 	dst := t.DstAbsolutePath()
 	if t.Existing == ExistingSkip && !t.OverwriteSkipped {
 		if _, err := os.Lstat(dst); err == nil {
@@ -88,6 +94,13 @@ func (t *TemplateAction) Run() error {
 	if err != nil {
 		return err
 	}
+	t.installed = []InstallRecord{{
+		Kind:   RecordKindTemplate,
+		Repo:   filepath.Base(t.SrcRoot),
+		Src:    filepath.ToSlash(filepath.Clean(t.Src)),
+		Dst:    filepath.ToSlash(filepath.Clean(t.Dst)),
+		SHA256: sha256Hex(out),
+	}}
 	if changed {
 		fmt.Fprintf(os.Stdout, "%s: updated\n", t)
 	}

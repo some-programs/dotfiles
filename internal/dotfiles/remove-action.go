@@ -9,18 +9,22 @@ import (
 	"strings"
 )
 
-// RemoveAction deletes a single orphaned symlink or regular file from DstRoot
-// and prunes any empty parent directories left behind up to (but not
-// including) DstRoot.
+// RemoveAction deletes a single orphaned symlink or regular file and, unless
+// NoPrune is set or DstRoot is empty, prunes any empty parent directories left
+// behind up to (but not including) DstRoot.
 type RemoveAction struct {
 	Repo    string
 	DstRoot string
-	Dst     string // normalized relative path from DstRoot
-	Kind    string // e.g. "symlink", "copy", "template", "dangling symlink"
+	Dst     string // normalized relative path from DstRoot, or an absolute path
+	Kind    string // e.g. "symlink", "copy", "template", "go binary", "dangling symlink"
 	Note    string // optional parenthetical context
+	NoPrune bool   // do not prune empty parent directories
 }
 
 func (a *RemoveAction) DstAbsolutePath() string {
+	if a.DstRoot == "" || filepath.IsAbs(a.Dst) {
+		return filepath.Clean(a.Dst)
+	}
 	return filepath.Join(a.DstRoot, filepath.FromSlash(a.Dst))
 }
 
@@ -38,7 +42,9 @@ func (a *RemoveAction) Run() error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	pruneEmptyParents(a.DstRoot, filepath.Dir(fullDst))
+	if !a.NoPrune && a.DstRoot != "" {
+		pruneEmptyParents(a.DstRoot, filepath.Dir(fullDst))
+	}
 	return nil
 }
 

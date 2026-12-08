@@ -245,23 +245,25 @@ repository. An argument that selects nothing is an error.
 
 ### Cleaning Up Stale Dotfiles
 
-`dotfiles clean [-apply] [-dangling] [-dangling.depth N] [repo...]` finds and
-removes stale dotfile artifacts. When no target flag is given, all default
-targets (`-dangling`) are checked:
+`dotfiles clean [flags] [repo...]` finds and removes stale dotfile artifacts.
+By default it previews changes; pass `-apply` to delete.
 
 ```sh
-dotfiles clean                              # preview dangling symlinks (depth 3)
-dotfiles clean -apply                       # delete them and prune empty parent dirs
-dotfiles clean -dangling.depth 2 -apply     # limit walk depth (0 = known parent dirs only)
-dotfiles clean -apply base                  # clean symlinks pointing into repo "base" only
+dotfiles clean                    # preview dangling symlinks and stale tracked files
+dotfiles clean -apply             # delete them and prune empty parent dirs
+dotfiles clean -tracked.go -apply # remove stale Go binaries only
+dotfiles clean -apply base        # limit to repo "base"
 ```
 
-By default `clean` is a dry run and requires `-apply` to delete anything
-(global `-dry-run` always overrides `-apply`). `-dangling` walks `-dst` up to
-`-dangling.depth` levels (default `3`) without crossing filesystem boundaries
-or following symlinked directories, skipping `.git` and `-repos`, plus any
-deeper parent directories targeted by active repositories. Pass global `-v`
-to print every directory scanned.
+When no target flag is given, both `-dangling` and `-tracked` are checked:
+
+- `-dangling`: scans `-dst` (up to `-dangling.depth`, default `3`) for broken
+  symlinks pointing into `-repos`.
+- `-tracked`: removes files recorded in `~/.local/state/dotfiles/installed.toml`
+  by `dotfiles install` that are no longer in the repositories. Narrow by kind
+  with `-tracked.copy`, `-tracked.link`, `-tracked.template`, or `-tracked.go`.
+
+Tracked files modified since install are skipped unless `-force` is passed.
 
 ### Path Lookup with which
 
