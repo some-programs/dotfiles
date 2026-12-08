@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -19,8 +20,9 @@ import (
 func (d *Dotfiles) CleanCommand(args []string) error {
 	fs := flag.NewFlagSet("dotfiles clean", flag.ContinueOnError)
 	fs.SetOutput(d.Stderr)
-	applyFlag := fs.Bool("apply", false, "delete matched files (preview by default)")
+	applyFlag := fs.Bool("apply", false, "delete matched files, or update install state with -forget (preview by default)")
 	forceFlag := fs.Bool("force", false, "remove modified tracked files as well (also enabled by global -f)")
+	forgetFlag := fs.Bool("forget", false, "remove matched entries from install state without deleting files")
 	danglingFlag := fs.Bool("dangling", false, "clean dangling symlinks pointing into -repos")
 	danglingDepthFlag := fs.Int("dangling.depth", 3, "maximum depth under -dst to walk without crossing filesystems (0 = known parent dirs only)")
 	trackedFlag := fs.Bool("tracked", false, "clean all stale tracked artifacts (copy, link, template, go)")
@@ -29,10 +31,12 @@ func (d *Dotfiles) CleanCommand(args []string) error {
 	trackedTemplateFlag := fs.Bool("tracked.template", false, "clean stale tracked templates")
 	trackedGoFlag := fs.Bool("tracked.go", false, "clean stale tracked go binaries")
 	fs.Usage = func() {
-		fmt.Fprintf(d.Stderr, "Usage: dotfiles clean [-apply] [-force] [-dangling] [-dangling.depth N] [-tracked] [-tracked.<kind>] [repo...]\n\n")
+		fmt.Fprintf(d.Stderr, "Usage: dotfiles clean [-apply] [-force] [-forget] [-dangling] [-dangling.depth N] [-tracked] [-tracked.<kind>] [repo|path...]\n\n")
 		fmt.Fprintf(d.Stderr, "Find and remove stale dotfile artifacts. When no target flag is given,\n")
 		fmt.Fprintf(d.Stderr, "all default targets (-dangling and -tracked) are checked. Previews changes\n")
-		fmt.Fprintf(d.Stderr, "by default; pass -apply to delete.\n\n")
+		fmt.Fprintf(d.Stderr, "by default; pass -apply to delete.\n")
+		fmt.Fprintf(d.Stderr, "With -forget, removes matched entries from install state without deleting\n")
+		fmt.Fprintf(d.Stderr, "files on disk; positional arguments may be repository names or paths.\n\n")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -41,19 +45,34 @@ func (d *Dotfiles) CleanCommand(args []string) error {
 	if *danglingDepthFlag < 0 {
 		return fmt.Errorf("clean: -dangling.depth must be >= 0")
 	}
+	if *forgetFlag && *danglingFlag {
+		return fmt.Errorf("clean: -forget cannot be combined with -dangling")
+	}
 
 	apply := *applyFlag && !d.DryRun
 	force := *forceFlag || d.Force
-	repoFilter := fs.Args()
+	posArgs := fs.Args()
 
 	// If no target flag is explicitly given, run all default targets.
 	anyTarget := *danglingFlag || *trackedFlag || *trackedCopyFlag || *trackedLinkFlag || *trackedTemplateFlag || *trackedGoFlag
-	runDangling := !anyTarget || *danglingFlag
+	runDangling := !*forgetFlag && (!anyTarget || *danglingFlag)
 	runCopy := !anyTarget || *trackedFlag || *trackedCopyFlag
 	runLink := !anyTarget || *trackedFlag || *trackedLinkFlag
 	runTemplate := !anyTarget || *trackedFlag || *trackedTemplateFlag
 	runGo := !anyTarget || *trackedFlag || *trackedGoFlag
 	runTracked := runCopy || runLink || runTemplate || runGo
+
+	if *forgetFlag {
+		enabledKinds := map[RecordKind]bool{
+			RecordKindCopy:     runCopy,
+			RecordKindLink:     runLink,
+			RecordKindTemplate: runTemplate,
+			RecordKindGo:       runGo,
+		}
+		return d.cleanForget(apply, enabledKinds, posArgs)
+	}
+
+	repoFilter := posArgs
 
 	errsBefore := len(d.runErrors)
 	repos := d.loadRepos(allParts, WithForce(d.Force), WithOverwriteSkipped(d.OverwriteSkipped), WithCopy(d.Copy))
@@ -184,14 +203,7 @@ func (d *Dotfiles) CleanCommand(args []string) error {
 	}
 
 	if apply && stateExisted && len(prunedKeys) > 0 {
-		kept := make([]InstallRecord, 0, len(st.Entries))
-		for _, entry := range st.Entries {
-			if !prunedKeys[entry.absDst(d.DstPath)] {
-				kept = append(kept, entry)
-			}
-		}
-		st.Entries = kept
-		if err := writeInstallState(d.DstPath, st); err != nil {
+		if err := pruneInstallState(d.DstPath, st, prunedKeys); err != nil {
 			d.fail(fmt.Errorf("write install state: %w", err))
 		}
 	}
@@ -201,6 +213,216 @@ func (d *Dotfiles) CleanCommand(args []string) error {
 	}
 
 	return nil
+}
+
+func pruneInstallState(dstRoot string, st installState, pruned map[string]bool) error {
+	st.Entries = slices.DeleteFunc(st.Entries, func(e InstallRecord) bool {
+		return pruned[e.absDst(dstRoot)]
+	})
+	return writeInstallState(dstRoot, st)
+}
+
+type forgetPathFilter struct {
+	raw        string
+	candidates []string
+	matched    bool
+}
+
+func newForgetPathFilter(dstRoot, arg string) forgetPathFilter {
+	pf := forgetPathFilter{raw: arg}
+	if filepath.IsAbs(arg) {
+		pf.candidates = []string{filepath.Clean(arg)}
+		return pf
+	}
+	if abs, err := filepath.Abs(arg); err == nil {
+		pf.candidates = append(pf.candidates, filepath.Clean(abs))
+	}
+	// Also resolve relative to dstRoot (e.g. ".config/foo" or ".bashrc" as
+	// printed by clean), except for explicit cwd-relative paths.
+	slash := filepath.ToSlash(arg)
+	if slash != "." && slash != ".." && !strings.HasPrefix(slash, "./") && !strings.HasPrefix(slash, "../") {
+		dstAbs := filepath.Clean(filepath.Join(dstRoot, filepath.FromSlash(slash)))
+		if !slices.Contains(pf.candidates, dstAbs) {
+			pf.candidates = append(pf.candidates, dstAbs)
+		}
+	}
+	return pf
+}
+
+func (pf *forgetPathFilter) matches(absDst string) bool {
+	if slices.ContainsFunc(pf.candidates, func(cand string) bool { return within(absDst, cand) }) {
+		pf.matched = true
+		return true
+	}
+	return false
+}
+
+func (d *Dotfiles) cleanForget(apply bool, enabledKinds map[RecordKind]bool, posArgs []string) error {
+	st, _, err := readInstallState(d.DstPath)
+	if err != nil {
+		return fmt.Errorf("read install state: %w", err)
+	}
+
+	repoFilter, pathFilters := d.splitForgetArgs(st.Entries, posArgs)
+	if len(st.Entries) == 0 && len(pathFilters) == 0 {
+		return nil
+	}
+
+	var loadedRepos map[string]bool
+	if d.RepoList != "" {
+		loadedRepos = make(map[string]bool, len(d.repos))
+		for _, r := range d.repos {
+			loadedRepos[filepath.Base(r)] = true
+		}
+	}
+	includeRepo := func(repo string) bool {
+		return (loadedRepos == nil || loadedRepos[repo]) &&
+			(len(repoFilter) == 0 || slices.Contains(repoFilter, repo))
+	}
+
+	needGo := enabledKinds[RecordKindGo] && slices.ContainsFunc(st.Entries, func(r InstallRecord) bool {
+		return r.Kind == RecordKindGo && includeRepo(r.Repo)
+	})
+	targets, activeGoBins, goOK, haveLive := d.loadForgetTargets(len(pathFilters) > 0, needGo)
+	if len(pathFilters) == 0 && !haveLive {
+		return nil
+	}
+
+	type forgetMatch struct {
+		entry InstallRecord
+		note  string
+	}
+	var matched []forgetMatch
+	prunedKeys := make(map[string]bool)
+
+	for _, entry := range st.Entries {
+		if !enabledKinds[entry.Kind] || !includeRepo(entry.Repo) {
+			continue
+		}
+		absDst := entry.absDst(d.DstPath)
+
+		var note string
+		if len(pathFilters) > 0 {
+			hit := false
+			for i := range pathFilters {
+				hit = pathFilters[i].matches(absDst) || hit
+			}
+			if !hit {
+				continue
+			}
+			if haveLive && targets.isActive(entry, activeGoBins, goOK) {
+				note = "still active; next install will re-record"
+			}
+		} else {
+			if targets.isActive(entry, activeGoBins, goOK) || (entry.Kind == RecordKindGo && !goOK) {
+				continue
+			}
+		}
+		if note == "" && entry.Src != "" {
+			note = fmt.Sprintf("from %s", entry.Src)
+		}
+		matched = append(matched, forgetMatch{entry: entry, note: note})
+		prunedKeys[absDst] = true
+	}
+
+	var unmatched []string
+	for _, pf := range pathFilters {
+		if !pf.matched {
+			unmatched = append(unmatched, pf.raw)
+		}
+	}
+	if len(unmatched) > 0 {
+		return fmt.Errorf("clean -forget: no tracked entries match %s", strings.Join(unmatched, ", "))
+	}
+
+	kindLabel := map[RecordKind]string{RecordKindLink: "symlink", RecordKindGo: "go binary"}
+	for _, m := range matched {
+		kind := kindLabel[m.entry.Kind]
+		if kind == "" {
+			kind = string(m.entry.Kind)
+		}
+		if m.note != "" {
+			fmt.Fprintf(d.Stdout, "[%s] forget %s: %s (%s)\n", m.entry.Repo, kind, m.entry.Dst, m.note)
+		} else {
+			fmt.Fprintf(d.Stdout, "[%s] forget %s: %s\n", m.entry.Repo, kind, m.entry.Dst)
+		}
+	}
+
+	if apply && len(prunedKeys) > 0 {
+		if err := pruneInstallState(d.DstPath, st, prunedKeys); err != nil {
+			return fmt.Errorf("write install state: %w", err)
+		}
+	}
+	if !apply && len(matched) > 0 {
+		fmt.Fprintf(d.Stdout, "Dry run: %d item(s) would be forgotten. Re-run with -apply to update install state.\n", len(matched))
+	}
+	return nil
+}
+
+func (d *Dotfiles) splitForgetArgs(entries []InstallRecord, posArgs []string) ([]string, []forgetPathFilter) {
+	knownRepos := make(map[string]bool, len(d.repos)+len(entries))
+	for _, r := range d.repos {
+		knownRepos[filepath.Base(r)] = true
+	}
+	knownDsts := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		knownRepos[e.Repo] = true
+		knownDsts[e.Dst] = true
+	}
+
+	var repos []string
+	var paths []forgetPathFilter
+	for _, arg := range posArgs {
+		isPath := strings.HasPrefix(arg, ".") || strings.ContainsAny(arg, "/"+string(filepath.Separator)) ||
+			(!knownRepos[arg] && knownDsts[arg])
+		if isPath {
+			paths = append(paths, newForgetPathFilter(d.DstPath, arg))
+		} else {
+			repos = append(repos, arg)
+		}
+	}
+	return repos, paths
+}
+
+// loadForgetTargets loads live repository targets for clean -forget. When quiet
+// is true (explicit path arguments), repo load errors are suppressed so broken
+// repositories never block forgetting specific paths.
+func (d *Dotfiles) loadForgetTargets(quiet, needGo bool) (liveTargets, map[string]bool, bool, bool) {
+	loader := d
+	if quiet {
+		if len(d.repos) == 0 {
+			return liveTargets{}, nil, false, false
+		}
+		loader = &Dotfiles{
+			Stdout: io.Discard, Stderr: io.Discard,
+			RepoList: d.RepoList, ReposPath: d.ReposPath, DstPath: d.DstPath,
+			Force: d.Force, OverwriteSkipped: d.OverwriteSkipped, Copy: d.Copy, Theme: d.Theme,
+			repos: d.repos,
+		}
+	}
+
+	errsBefore := len(loader.runErrors)
+	repos := loader.loadRepos(allParts, WithForce(loader.Force), WithOverwriteSkipped(loader.OverwriteSkipped), WithCopy(loader.Copy))
+	targets, syncFailed := loader.collectLiveTargets(repos)
+	if len(loader.runErrors) > errsBefore || syncFailed {
+		if !quiet {
+			fmt.Fprintf(d.Stderr, "skipping tracked forget: one or more repositories failed to load\n")
+		}
+		return liveTargets{}, nil, false, false
+	}
+	if len(repos) == 0 {
+		if !quiet {
+			fmt.Fprintf(d.Stderr, "skipping tracked forget: no repositories found\n")
+		}
+		return liveTargets{}, nil, false, false
+	}
+
+	var activeGoBins map[string]bool
+	var goOK bool
+	if needGo {
+		activeGoBins, goOK = loader.resolveActiveGoBins(targets.goActions)
+	}
+	return targets, activeGoBins, goOK, true
 }
 
 // evaluateStaleRecord inspects disk state for a stale InstallRecord and returns
@@ -245,7 +467,7 @@ func (d *Dotfiles) evaluateStaleRecord(entry InstallRecord, absDst, realReposRoo
 			return nil, false, false
 		}
 		if entry.Target != "" && target != entry.Target && !force {
-			fmt.Fprintf(d.Stdout, "[%s] skip symlink: %s (target changed to %s; use -force to remove)\n", entry.Repo, entry.Dst, target)
+			fmt.Fprintf(d.Stdout, "[%s] skip symlink: %s (target changed to %s; use -force to remove or -forget to keep)\n", entry.Repo, entry.Dst, target)
 			return nil, false, false
 		}
 		return &RemoveAction{
@@ -268,7 +490,7 @@ func (d *Dotfiles) evaluateStaleRecord(entry InstallRecord, absDst, realReposRoo
 				return nil, false, false
 			}
 			if sum != entry.SHA256 && !force {
-				fmt.Fprintf(d.Stdout, "[%s] skip %s: %s (modified since install; use -force to remove)\n", entry.Repo, entry.Kind, entry.Dst)
+				fmt.Fprintf(d.Stdout, "[%s] skip %s: %s (modified since install; use -force to remove or -forget to keep)\n", entry.Repo, entry.Kind, entry.Dst)
 				return nil, false, false
 			}
 		}

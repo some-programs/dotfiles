@@ -110,7 +110,7 @@ func TestCleanTrackedCopy(t *testing.T) {
 	for _, want := range []string{
 		"[base] remove copy: .oldfile (from oldfile)",
 		"[base] remove copy: .dir/old (from dir/old)",
-		"[base] skip copy: .modified (modified since install; use -force to remove)",
+		"[base] skip copy: .modified (modified since install; use -force to remove or -forget to keep)",
 		"Dry run: 2 item(s) would be removed",
 	} {
 		if !strings.Contains(stdout, want) {
@@ -205,7 +205,7 @@ existing = "skip"
 	if !strings.Contains(stdout, "[base] remove template: .a.conf (from a.tmpl)") {
 		t.Errorf("expected .a.conf removal:\n%s", stdout)
 	}
-	if !strings.Contains(stdout, "[base] skip template: .seed (modified since install; use -force to remove)") {
+	if !strings.Contains(stdout, "[base] skip template: .seed (modified since install; use -force to remove or -forget to keep)") {
 		t.Errorf("expected .seed skip:\n%s", stdout)
 	}
 	if strings.Contains(stdout, ".preexisting") {
@@ -536,6 +536,231 @@ func TestCleanTrackedSafetyAndCrossRepo(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(dstDir, kept)); err != nil {
 				t.Errorf("%s should not have been deleted: %v", kept, err)
 			}
+		}
+	})
+}
+
+func TestCleanForget(t *testing.T) {
+	t.Run("forget stale and modified entries without deleting files", func(t *testing.T) {
+		dstDir := t.TempDir()
+		reposDir := t.TempDir()
+		base := filepath.Join(reposDir, "base")
+		other := filepath.Join(reposDir, "other")
+
+		if err := os.CopyFS(base, fstest.MapFS{
+			"dotfiles.toml": {Data: []byte(""), Mode: 0o644},
+			"keep":          {Data: []byte("keep\n"), Mode: 0o644},
+			"modified":      {Data: []byte("orig\n"), Mode: 0o644},
+			"stale":         {Data: []byte("stale\n"), Mode: 0o644},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.CopyFS(other, fstest.MapFS{
+			"dotfiles.toml": {Data: []byte(""), Mode: 0o644},
+			"otherstale":    {Data: []byte("other\n"), Mode: 0o644},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, stderr, err := runDotfiles(reposDir, dstDir, "-copy", "install"); err != nil {
+			t.Fatalf("install: %v\n%s", err, stderr)
+		}
+		// Modify one file locally, remove stale sources from repos.
+		if err := os.WriteFile(filepath.Join(dstDir, ".modified"), []byte("user-edited\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range []string{
+			filepath.Join(base, "modified"),
+			filepath.Join(base, "stale"),
+			filepath.Join(other, "otherstale"),
+		} {
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Preview forgetting base stale entries only.
+		stdout, stderr, err := runDotfiles(reposDir, dstDir, "clean", "-forget", "base")
+		if err != nil {
+			t.Fatalf("clean -forget preview: %v\n%s", err, stderr)
+		}
+		for _, want := range []string{
+			"[base] forget copy: .modified (from modified)",
+			"[base] forget copy: .stale (from stale)",
+			"Dry run: 2 item(s) would be forgotten",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("preview missing %q:\n%s", want, stdout)
+			}
+		}
+		if strings.Contains(stdout, ".keep") || strings.Contains(stdout, ".otherstale") {
+			t.Errorf("preview should not include active or other-repo entries:\n%s", stdout)
+		}
+
+		// Preview must not have modified installed.toml.
+		st, _, err := readInstallState(dstDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Entries) != 4 {
+			t.Fatalf("preview modified install state: got %d entries, want 4", len(st.Entries))
+		}
+
+		// -dry-run with -apply must not modify installed.toml either.
+		if _, stderr, err := runDotfiles(reposDir, dstDir, "-dry-run", "clean", "-forget", "-apply", "base"); err != nil {
+			t.Fatalf("clean -dry-run -forget -apply: %v\n%s", err, stderr)
+		}
+		st, _, err = readInstallState(dstDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Entries) != 4 {
+			t.Fatalf("-dry-run modified install state: got %d entries, want 4", len(st.Entries))
+		}
+
+		// Apply forgets base's stale entries (including modified) without touching disk.
+		stdout, stderr, err = runDotfiles(reposDir, dstDir, "clean", "-forget", "-apply", "base")
+		if err != nil {
+			t.Fatalf("clean -forget -apply base: %v\n%s", err, stderr)
+		}
+		if strings.Contains(stdout, "Dry run:") {
+			t.Errorf("apply should not print Dry run:\n%s", stdout)
+		}
+
+		for _, keptOnDisk := range []string{".keep", ".modified", ".stale", ".otherstale"} {
+			if _, err := os.Stat(filepath.Join(dstDir, keptOnDisk)); err != nil {
+				t.Errorf("%s should still exist on disk: %v", keptOnDisk, err)
+			}
+		}
+
+		st, _, err = readInstallState(dstDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Entries) != 2 {
+			t.Fatalf("remaining entries = %+v, want 2 (.keep and .otherstale)", st.Entries)
+		}
+
+		// Subsequent clean base should report nothing.
+		stdout, stderr, err = runDotfiles(reposDir, dstDir, "clean", "base")
+		if err != nil {
+			t.Fatalf("clean base after forget: %v\n%s", err, stderr)
+		}
+		if stdout != "" {
+			t.Errorf("expected no output from clean base after forget, got:\n%s", stdout)
+		}
+	})
+
+	t.Run("forget by path (relative, absolute, directory prefix, active, unmatched)", func(t *testing.T) {
+		dstDir := t.TempDir()
+		reposDir := t.TempDir()
+		base := filepath.Join(reposDir, "base")
+
+		if err := os.CopyFS(base, fstest.MapFS{
+			"dotfiles.toml": {Data: []byte(""), Mode: 0o644},
+			"active":        {Data: []byte("active\n"), Mode: 0o644},
+			"one":           {Data: []byte("one\n"), Mode: 0o644},
+			"two":           {Data: []byte("two\n"), Mode: 0o644},
+			"dir/a":         {Data: []byte("a\n"), Mode: 0o644},
+			"dir/b":         {Data: []byte("b\n"), Mode: 0o644},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, stderr, err := runDotfiles(reposDir, dstDir, "-copy", "install"); err != nil {
+			t.Fatalf("install: %v\n%s", err, stderr)
+		}
+		for _, rel := range []string{"one", "two", "dir/a", "dir/b"} {
+			if err := os.Remove(filepath.Join(base, filepath.FromSlash(rel))); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Unmatched path returns an error and does not modify state.
+		if _, _, err := runDotfiles(reposDir, dstDir, "clean", "-forget", "-apply", ".nonexistent"); err == nil {
+			t.Fatalf("expected error for unmatched path")
+		}
+
+		// Forget by dst-relative path, absolute path, and directory prefix.
+		stdout, stderr, err := runDotfiles(reposDir, dstDir, "clean", "-forget", "-apply",
+			".one",
+			filepath.Join(dstDir, ".two"),
+			".dir",
+		)
+		if err != nil {
+			t.Fatalf("clean -forget by paths: %v\n%s", err, stderr)
+		}
+		for _, want := range []string{
+			"[base] forget copy: .one",
+			"[base] forget copy: .two",
+			"[base] forget copy: .dir/a",
+			"[base] forget copy: .dir/b",
+		} {
+			if !strings.Contains(stdout, want) {
+				t.Errorf("output missing %q:\n%s", want, stdout)
+			}
+		}
+
+		// Explicitly forgetting an active path works and prints a note.
+		stdout, stderr, err = runDotfiles(reposDir, dstDir, "clean", "-forget", "-apply", ".active")
+		if err != nil {
+			t.Fatalf("clean -forget active path: %v\n%s", err, stderr)
+		}
+		if !strings.Contains(stdout, "still active; next install will re-record") {
+			t.Errorf("expected active note in output:\n%s", stdout)
+		}
+
+		st, _, err := readInstallState(dstDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Entries) != 0 {
+			t.Errorf("expected empty ledger, got %+v", st.Entries)
+		}
+	})
+
+	t.Run("forget explicit path succeeds even with broken repo config", func(t *testing.T) {
+		dstDir := t.TempDir()
+		reposDir := t.TempDir()
+		base := filepath.Join(reposDir, "base")
+
+		if err := os.CopyFS(base, fstest.MapFS{
+			"dotfiles.toml": {Data: []byte("not valid = [toml"), Mode: 0o644},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeInstallState(dstDir, installState{
+			Entries: []InstallRecord{{
+				Kind:   RecordKindCopy,
+				Repo:   "base",
+				Src:    "foo",
+				Dst:    ".foo",
+				SHA256: sha256Hex([]byte("foo\n")),
+			}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		stdout, stderr, err := runDotfiles(reposDir, dstDir, "clean", "-forget", "-apply", ".foo")
+		if err != nil {
+			t.Fatalf("clean -forget explicit path with broken repo failed: %v\n%s", err, stderr)
+		}
+		if !strings.Contains(stdout, "[base] forget copy: .foo") {
+			t.Errorf("expected forget output, got:\n%s", stdout)
+		}
+		st, _, err := readInstallState(dstDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Entries) != 0 {
+			t.Errorf("expected empty ledger, got %+v", st.Entries)
+		}
+	})
+
+	t.Run("forget cannot be combined with -dangling", func(t *testing.T) {
+		dstDir := t.TempDir()
+		reposDir := t.TempDir()
+		if _, _, err := runDotfiles(reposDir, dstDir, "clean", "-forget", "-dangling"); err == nil {
+			t.Fatalf("expected error combining -forget and -dangling")
 		}
 	})
 }

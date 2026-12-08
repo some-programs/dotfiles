@@ -247,13 +247,14 @@ repository. An argument that selects nothing is an error.
 
 ### Cleaning Up Stale Dotfiles
 
-dotfiles clean [flags] [repo...] finds and removes stale dotfile artifacts.
+dotfiles clean [flags] [repo|path...] finds and removes stale dotfile artifacts.
 By default it previews changes; pass -apply to delete.
 
   dotfiles clean                    # preview dangling symlinks and stale tracked files
   dotfiles clean -apply             # delete them and prune empty parent dirs
   dotfiles clean -tracked.go -apply # remove stale Go binaries only
   dotfiles clean -apply base        # limit to repo "base"
+  dotfiles clean -forget -apply .config/foo  # stop tracking without deleting
 
 When no target flag is given, both -dangling and -tracked are checked:
 
@@ -262,8 +263,15 @@ symlinks pointing into -repos.
 • -tracked: removes files recorded in ~/.local/state/dotfiles/installed.toml
 by dotfiles install that are no longer in the repositories. Narrow by kind
 with -tracked.copy, -tracked.link, -tracked.template, or -tracked.go.
+• -forget: removes matching entries from ~/.local/state/dotfiles/installed.toml
+without deleting any files on disk (useful for keeping locally modified or
+orphaned files). Cannot be combined with -dangling. Without path arguments,
+it forgets stale tracked entries (including modified ones); with path arguments
+(absolute, cwd-relative, or relative to -dst), it forgets matching tracked
+entries directly.
 
-Tracked files modified since install are skipped unless -force is passed.
+Tracked files modified since install are skipped unless -force is passed
+(or -forget is used to stop tracking them).
 
 ### Path Lookup with which
 
