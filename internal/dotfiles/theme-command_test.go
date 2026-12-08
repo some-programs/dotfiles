@@ -374,10 +374,10 @@ func TestThemePreview(t *testing.T) {
 	got := out.String()
 	for _, want := range []string{
 		"test:black (dark mode)\n",
-		"  bg_0     #000000  ",      // names padded to the longest, magenta
-		"br_red   #000001",          // extras after the required colors
-		"\x1b[38;2;0;0;1m",          // br_red as a 24-bit color
-		"Text on bg_0",              // backgrounds
+		"  bg_0     #000000  ", // names padded to the longest, magenta
+		"br_red   #000001",     // extras after the required colors
+		"\x1b[38;2;0;0;1m",     // br_red as a 24-bit color
+		"Text on bg_0",         // backgrounds
 		"Text on bg_1",
 		"Text on bg_2",
 		"\nSurfaces:\n",             // surface hierarchy
@@ -389,18 +389,18 @@ func TestThemePreview(t *testing.T) {
 		"\x1b[1;4m",                 // bold + underline
 		"\x1b[9m",                   // strikethrough
 		"\x1b[2;3m",                 // dim + italic
-		"\x1b[38;2;0;0;3m\x1b[48;2;0;0;0m42 \x1b[0m",   // dim_0 on bg_0 (line number)
-		"\x1b[38;2;0;0;1m\x1b[48;2;0;0;0m│ \x1b[0m",    // bg_1 on bg_0 (gutter / guide)
-		"https://example.com",       // documentation URL
-		"creator:",                  // metadata creator
+		"\x1b[38;2;0;0;3m\x1b[48;2;0;0;0m42 \x1b[0m", // dim_0 on bg_0 (line number)
+		"\x1b[38;2;0;0;1m\x1b[48;2;0;0;0m│ \x1b[0m",  // bg_1 on bg_0 (gutter / guide)
+		"https://example.com",                        // documentation URL
+		"creator:",                                   // metadata creator
 		"Alice",
-		"license:",                  // metadata license
+		"license:", // metadata license
 		"MIT",
-		"Test description",          // metadata description
-		"file:",                     // variant file metadata at top
-		"emacs:",                    // configured app
+		"Test description", // metadata description
+		"file:",            // variant file metadata at top
+		"emacs:",           // configured app
 		"x-black",
-		" 1.0  · \n",                // contrast ratio and WCAG rating badge (fails for near-black colors)
+		" 1.0  · \n", // contrast ratio and WCAG rating badge (fails for near-black colors)
 		"Warnings: invisible text in terminal examples:\n", // warnings for low-contrast test:black
 		"'│' (bg_1 #000001 on bg_0 #000000) has contrast ratio 1.0:1",
 	} {
@@ -767,14 +767,18 @@ func TestThemeLintRules(t *testing.T) {
 	vInvert := &Variant{Mode: "dark", Colors: maps.Clone(baseColors)}
 	vInvert.Colors["bg_1"] = "#000000" // equal to bg_0
 	warns := lintVariant(thm, vInvert)
-	if !slices.ContainsFunc(warns, func(w lintWarning) bool { return strings.Contains(w.message, "identical color") && w.c1 == "#000000" && w.c2 == "#000000" }) {
+	if !slices.ContainsFunc(warns, func(w lintWarning) bool {
+		return strings.Contains(w.message, "identical color") && w.c1 == "#000000" && w.c2 == "#000000"
+	}) {
 		t.Errorf("expected identical surface warning, got: %v", warns)
 	}
 
 	vInvert.Colors["bg_1"] = "#505050"
 	vInvert.Colors["bg_2"] = "#202020" // bg_2 darker than bg_1 in dark mode
 	warns = lintVariant(thm, vInvert)
-	if !slices.ContainsFunc(warns, func(w lintWarning) bool { return strings.Contains(w.message, "surface hierarchy inverted") && w.c1 == "#202020" && w.c2 == "#505050" }) {
+	if !slices.ContainsFunc(warns, func(w lintWarning) bool {
+		return strings.Contains(w.message, "surface hierarchy inverted") && w.c1 == "#202020" && w.c2 == "#505050"
+	}) {
 		t.Errorf("expected surface hierarchy inverted warning, got: %v", warns)
 	}
 
@@ -791,7 +795,9 @@ func TestThemeLintRules(t *testing.T) {
 	vBody := &Variant{Mode: "dark", Colors: maps.Clone(baseColors)}
 	vBody.Colors["fg_0"] = "#202020"
 	warns = lintVariant(thm, vBody)
-	if !slices.ContainsFunc(warns, func(w lintWarning) bool { return strings.Contains(w.message, "low body text contrast: fg_0") && w.c1 == "#202020" && w.c2 == "#000000" }) {
+	if !slices.ContainsFunc(warns, func(w lintWarning) bool {
+		return strings.Contains(w.message, "low body text contrast: fg_0") && w.c1 == "#202020" && w.c2 == "#000000"
+	}) {
 		t.Errorf("expected low body text contrast warning, got: %v", warns)
 	}
 
@@ -799,7 +805,9 @@ func TestThemeLintRules(t *testing.T) {
 	vCollision := &Variant{Mode: "dark", Colors: maps.Clone(baseColors)}
 	vCollision.Colors["orange"] = vCollision.Colors["red"] // identical colors
 	warns = lintVariant(thm, vCollision)
-	if !slices.ContainsFunc(warns, func(w lintWarning) bool { return strings.Contains(w.message, "accent color collision") && w.c1 == vCollision.Colors["orange"] && w.c2 == vCollision.Colors["red"] }) {
+	if !slices.ContainsFunc(warns, func(w lintWarning) bool {
+		return strings.Contains(w.message, "accent color collision") && w.c1 == vCollision.Colors["orange"] && w.c2 == vCollision.Colors["red"]
+	}) {
 		t.Errorf("expected accent color collision warning, got: %v", warns)
 	}
 
@@ -809,7 +817,9 @@ func TestThemeLintRules(t *testing.T) {
 		Ansi: map[string]string{"color1": "blue"},
 	}
 	warns = lintVariant(thmBadAnsi, vClean)
-	if !slices.ContainsFunc(warns, func(w lintWarning) bool { return strings.Contains(w.message, "ANSI mapping mismatch: ansi.color1") && w.c1 == vClean.Colors["color1"] }) {
+	if !slices.ContainsFunc(warns, func(w lintWarning) bool {
+		return strings.Contains(w.message, "ANSI mapping mismatch: ansi.color1") && w.c1 == vClean.Colors["color1"]
+	}) {
 		t.Errorf("expected ANSI mapping mismatch warning, got: %v", warns)
 	}
 
@@ -828,7 +838,7 @@ func TestThemeLintRules(t *testing.T) {
 
 	// Valid absolute background asset produces no warning
 	absAsset := filepath.Join(tempDir, "bg.png")
-	if err := os.WriteFile(absAsset, []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(absAsset, []byte("fake"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	vAsset.Apps["background"] = absAsset

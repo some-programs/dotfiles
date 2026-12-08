@@ -208,13 +208,13 @@ type Repository struct {
 	force            bool
 	overwriteSkipped bool
 	copy             bool
-	srcRoot    string
-	dstRoot    string
-	configPath string
-	config     Config
-	vars       map[string]string // resolved [vars] (see resolveVars)
-	theme      *activeTheme      // the theme variant in use, or nil (see selectTheme)
-	event      string            // eventInstall or eventTheme: the [[script]] entries to run
+	srcRoot          string
+	dstRoot          string
+	configPath       string
+	config           Config
+	vars             map[string]string // resolved [vars] (see resolveVars)
+	theme            *activeTheme      // the theme variant in use, or nil (see selectTheme)
+	event            string            // eventInstall or eventTheme: the [[script]] entries to run
 }
 
 type Option func(*Repository)

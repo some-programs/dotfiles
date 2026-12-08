@@ -21,15 +21,15 @@ type Dotfiles struct {
 	Stderr io.Writer
 
 	// Options
-	RepoList  string
-	ReposPath string
+	RepoList         string
+	ReposPath        string
 	DstPath          string
 	Force            bool
 	OverwriteSkipped bool
 	Copy             bool
 	DryRun           bool
-	Verbose   bool
-	Theme     string
+	Verbose          bool
+	Theme            string
 
 	// Internal state
 	repos            []string

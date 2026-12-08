@@ -25,14 +25,14 @@ func TestCleanCommand(t *testing.T) {
 		}
 
 		links := map[string]string{
-			".keep":                     filepath.Join(base, "keep"),
-			".gone":                     filepath.Join(base, "gone"),
-			".old-repo":                 filepath.Join(reposDir, "deleted", "rc"),
-			".outside":                  filepath.Join(outside, "missing"),
-			".config/old-app/conf":      filepath.Join(base, "old-conf"),
-			".config/old-app/sub/deep":  filepath.Join(base, "deep-conf"),
-			".git/link":                 filepath.Join(base, "git-link"),
-			"src/dotfiles/in-repos":     filepath.Join(base, "repo-link"),
+			".keep":                    filepath.Join(base, "keep"),
+			".gone":                    filepath.Join(base, "gone"),
+			".old-repo":                filepath.Join(reposDir, "deleted", "rc"),
+			".outside":                 filepath.Join(outside, "missing"),
+			".config/old-app/conf":     filepath.Join(base, "old-conf"),
+			".config/old-app/sub/deep": filepath.Join(base, "deep-conf"),
+			".git/link":                filepath.Join(base, "git-link"),
+			"src/dotfiles/in-repos":    filepath.Join(base, "repo-link"),
 		}
 		for rel, target := range links {
 			full := filepath.Join(dstDir, filepath.FromSlash(rel))
