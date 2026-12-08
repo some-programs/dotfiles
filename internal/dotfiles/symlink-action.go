@@ -7,11 +7,16 @@ import (
 )
 
 type SymlinkAction struct {
-	SrcRoot string
-	Src     string
-	DstRoot string
-	Dst     string
-	Force   bool
+	SrcRoot   string
+	Src       string
+	DstRoot   string
+	Dst       string
+	Force     bool
+	installed []InstallRecord
+}
+
+func (s *SymlinkAction) InstalledRecords() []InstallRecord {
+	return s.installed
 }
 
 func (s *SymlinkAction) DstAbsolutePath() string {
@@ -31,12 +36,23 @@ func (s *SymlinkAction) String() string {
 }
 
 func (s *SymlinkAction) Run() error {
+	s.installed = nil
 	fullSrc := filepath.Join(s.SrcRoot, s.Src)
 	fullDst := filepath.Join(s.DstRoot, s.Dst)
 
 	absSrc, err := filepath.Abs(fullSrc)
 	if err != nil {
 		return err
+	}
+
+	record := func() {
+		s.installed = []InstallRecord{{
+			Kind:   RecordKindLink,
+			Repo:   filepath.Base(s.SrcRoot),
+			Src:    filepath.ToSlash(filepath.Clean(s.Src)),
+			Dst:    filepath.ToSlash(filepath.Clean(s.Dst)),
+			Target: absSrc,
+		}}
 	}
 
 	dstDir := filepath.Dir(fullDst)
@@ -51,6 +67,7 @@ func (s *SymlinkAction) Run() error {
 			target, err := os.Readlink(fullDst)
 			if err == nil && target == absSrc {
 				// already correctly linked
+				record()
 				return nil
 			}
 		}
@@ -64,5 +81,9 @@ func (s *SymlinkAction) Run() error {
 		}
 	}
 
-	return os.Symlink(absSrc, fullDst)
+	if err := os.Symlink(absSrc, fullDst); err != nil {
+		return err
+	}
+	record()
+	return nil
 }

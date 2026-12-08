@@ -9,11 +9,16 @@ import (
 )
 
 type CopyAction struct {
-	SrcRoot string
-	Src     string
-	DstRoot string
-	Dst     string
-	Force   bool
+	SrcRoot   string
+	Src       string
+	DstRoot   string
+	Dst       string
+	Force     bool
+	installed []InstallRecord
+}
+
+func (c *CopyAction) InstalledRecords() []InstallRecord {
+	return c.installed
 }
 
 func (c *CopyAction) DstAbsolutePath() string {
@@ -40,6 +45,7 @@ func (c *CopyAction) String() string {
 // A destination of the wrong type, such as a symlink from an install without
 // copying or a file where Src has a directory, is only replaced with Force.
 func (c *CopyAction) Run() error {
+	c.installed = nil
 	return c.copy(filepath.Join(c.SrcRoot, c.Src), c.DstAbsolutePath())
 }
 
@@ -57,11 +63,22 @@ func (c *CopyAction) copy(src, dst string) error {
 			return err
 		}
 		changed, err := writeFile(dst, data, info.Mode().Perm())
-		if changed {
-			rel, _ := filepath.Rel(c.DstRoot, dst)
-			fmt.Fprintf(os.Stdout, "[%s] copy: %s: updated\n", filepath.Base(c.SrcRoot), rel)
+		if err != nil {
+			return err
 		}
-		return err
+		relDst, _ := filepath.Rel(c.DstRoot, dst)
+		relSrc, _ := filepath.Rel(c.SrcRoot, src)
+		c.installed = append(c.installed, InstallRecord{
+			Kind:   RecordKindCopy,
+			Repo:   filepath.Base(c.SrcRoot),
+			Src:    filepath.ToSlash(filepath.Clean(relSrc)),
+			Dst:    filepath.ToSlash(filepath.Clean(relDst)),
+			SHA256: sha256Hex(data),
+		})
+		if changed {
+			fmt.Fprintf(os.Stdout, "[%s] copy: %s: updated\n", filepath.Base(c.SrcRoot), relDst)
+		}
+		return nil
 	}
 
 	if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {

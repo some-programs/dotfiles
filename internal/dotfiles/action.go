@@ -80,6 +80,12 @@ type Pather interface {
 	Paths() []string
 }
 
+// A Recorder is an [Action] that reports the artifacts it installed so
+// install can record them in the install state ledger for dotfiles clean.
+type Recorder interface {
+	InstalledRecords() []InstallRecord
+}
+
 // writeFile makes the regular file path have the content data and the
 // permission bits perm, and reports whether it changed anything. A file that
 // already has that content is never rewritten; if only its permissions

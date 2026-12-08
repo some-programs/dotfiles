@@ -120,9 +120,53 @@ func (d *Dotfiles) sync(isPlan bool, showDiff bool, sel selection, event string)
 		return
 	}
 
+	if len(allGoInstall) > 0 {
+		if env, err := resolveGoBinEnv(); err == nil {
+			if d.DstPath != "" {
+				if st, existed, err := readInstallState(d.DstPath); err == nil && existed {
+					env.existingHashes = make(map[string]string)
+					for _, e := range st.Entries {
+						if e.Kind == RecordKindGo && e.SHA256 != "" {
+							env.existingHashes[filepath.Clean(e.Dst)] = e.SHA256
+						}
+					}
+				}
+			}
+			for _, a := range allGoInstall {
+				if ga, ok := a.(*GoInstallAction); ok {
+					ga.env = env
+				}
+			}
+		}
+	}
+
 	d.runActionsParallel(allGoInstall, maxGoInstallWorkers)
 	for _, action := range slices.Concat(allPreScripts, allActions, allPostScripts) {
 		d.runAction(action)
+	}
+
+	if d.DstPath != "" {
+		var records []InstallRecord
+		for _, action := range slices.Concat(allGoInstall, allActions) {
+			if rec, ok := action.(Recorder); ok {
+				records = append(records, rec.InstalledRecords()...)
+			}
+		}
+		if len(records) > 0 {
+			d.recordInstalled(records)
+		}
+	}
+}
+
+func (d *Dotfiles) recordInstalled(records []InstallRecord) {
+	st, _, err := readInstallState(d.DstPath)
+	if err != nil {
+		d.fail(fmt.Errorf("read install state: %w", err))
+		return
+	}
+	st.Entries = mergeInstallRecords(d.DstPath, st.Entries, records)
+	if err := writeInstallState(d.DstPath, st); err != nil {
+		d.fail(fmt.Errorf("write install state: %w", err))
 	}
 }
 

@@ -377,7 +377,7 @@ _dotfiles()
             ;;
         clean)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "-apply --apply -dangling --dangling -dangling.depth --dangling.depth -h --help" -- "${cur}") )
+                COMPREPLY=( $(compgen -W "-apply --apply -force --force -dangling --dangling -dangling.depth --dangling.depth -tracked --tracked -tracked.copy --tracked.copy -tracked.link --tracked.link -tracked.template --tracked.template -tracked.go --tracked.go -h --help" -- "${cur}") )
             else
                 local repos
                 repos="$(__dotfiles_repos "$repos_dir_arg")"
