@@ -272,6 +272,18 @@ func isDir(path string) bool {
 	return err == nil && fi.IsDir()
 }
 
+// isGitRepo reports whether path is the work tree of a git repository. The
+// .git entry is a file in linked worktrees and submodules.
+func isGitRepo(path string) bool {
+	_, err := os.Lstat(filepath.Join(path, ".git"))
+	return err == nil
+}
+
+func isEmptyDir(path string) bool {
+	entries, err := os.ReadDir(path)
+	return err == nil && len(entries) == 0
+}
+
 // selectTheme loads the themes of repos and returns the theme variant in use
 // (see selectTheme), or nil if there is none. Problems are reported; a theme
 // that fails to load is left out, and if the selected one is not available,

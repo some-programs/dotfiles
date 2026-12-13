@@ -138,7 +138,9 @@ func (g gitRemote) pushTo() string { return cmp.Or(g.pushURL, g.url) }
 // gitRemotes returns the remotes of the repository at path, keyed by remote
 // name.
 func gitRemotes(path string) (map[string]gitRemote, error) {
-	cmd := exec.Command("git", "config", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
+	// --local fails outside a repository, instead of reading only the global
+	// config and reporting no remotes.
+	cmd := exec.Command("git", "config", "--local", "--includes", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
 	cmd.Dir = path
 	out, err := cmd.Output()
 	remotes := make(map[string]gitRemote)

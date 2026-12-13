@@ -281,3 +281,63 @@ pushurl = '%[1]s/push/{name}.git'
 		t.Errorf("pullRemote() = %q, %v; want publish", remote, err)
 	}
 }
+
+// TestReposCloneExistingDir clones into an empty directory that is in the way,
+// and reports a directory with files that is not a git repository instead of
+// treating it as cloned.
+func TestReposCloneExistingDir(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	reposPath := filepath.Join(root, "repos")
+
+	for name, files := range map[string]fstest.MapFS{
+		"alpha": {"dotfiles.toml": tomlFile(reposConfig(root, "alpha", "beta", "gamma"))},
+		"beta":  nil,
+		"gamma": nil,
+	} {
+		src := filepath.Join(root, "src", name)
+		newGitRepo(t, src, files)
+		gitRun(t, root, "clone", "-q", "--bare", src, filepath.Join(root, "origin", name+".git"))
+	}
+	alpha := filepath.Join(reposPath, "alpha")
+	beta := filepath.Join(reposPath, "beta")
+	gamma := filepath.Join(reposPath, "gamma")
+	gitRun(t, root, "clone", "-q", filepath.Join(root, "origin", "alpha.git"), alpha)
+	if err := os.Mkdir(beta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(gamma, "leftover"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout := &bytes.Buffer{}
+	d := &Dotfiles{
+		Stdout:    stdout,
+		Stderr:    &bytes.Buffer{},
+		ReposPath: reposPath,
+		repos:     []string{alpha, beta, gamma}, // as discoverRepos finds them
+	}
+	d.ReposCloneCommand(nil)
+	if len(d.runErrors) != 1 || !strings.Contains(d.runErrors[0].Error(), "gamma: "+gamma+" exists but is not a git repository") {
+		t.Errorf("errors = %v\nstderr: %s", d.runErrors, d.Stderr)
+	}
+	if strings.Contains(stdout.String(), "[gamma]") {
+		t.Errorf("gamma was acted on:\n%s", stdout)
+	}
+	if !isGitRepo(beta) {
+		t.Fatal("beta not cloned")
+	}
+	assertRemotes(t, beta, map[string]string{
+		"origin":      root + "/origin/beta.git",
+		"backup.disk": root + "/backup/beta.git",
+	})
+	if isGitRepo(gamma) {
+		t.Error("gamma cloned into a directory with files")
+	}
+
+	stdout.Reset()
+	d.ReposStatusCommand()
+	if !strings.Contains(stdout.String(), "not a git repository") {
+		t.Errorf("status does not report gamma:\n%s", stdout)
+	}
+}

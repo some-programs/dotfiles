@@ -67,7 +67,11 @@ func (d *Dotfiles) ReposStatusCommand() {
 			for range set.remotes {
 				row = append(row, "-")
 			}
-			notes = append(notes, "not cloned")
+			if e.blocked {
+				notes = append(notes, "not a git repository")
+			} else {
+				notes = append(notes, "not cloned")
+			}
 			fmt.Fprintln(tw, strings.Join(append(row, strings.Join(notes, "; ")), "\t"))
 			continue
 		}
@@ -197,8 +201,9 @@ func (d *Dotfiles) fixActions(set *repoSet, e repoEntry) []Action {
 
 // ReposCloneCommand clones the repositories in repositories.names that are
 // missing from the repositories path, or only those in names if any are given,
-// from the upstream remote. It then fixes the remotes of every listed
-// repository.
+// from the upstream remote. An empty directory counts as missing; a directory
+// with files that is not a git repository is reported and left alone. It then
+// fixes the remotes of every listed repository.
 func (d *Dotfiles) ReposCloneCommand(names []string) {
 	set, err := d.loadRepoSet()
 	if err != nil {
@@ -220,6 +225,10 @@ func (d *Dotfiles) ReposCloneCommand(names []string) {
 	var targets []remoteTarget
 	for _, e := range d.repoEntries(set) {
 		if e.cloned || !e.listed || (len(names) > 0 && !slices.Contains(names, e.name)) {
+			continue
+		}
+		if e.blocked {
+			d.fail(fmt.Errorf("%s: %s exists but is not a git repository", e.name, e.path))
 			continue
 		}
 		url := upstream.urlFor(e.name)
@@ -249,7 +258,8 @@ func (d *Dotfiles) ReposCloneCommand(names []string) {
 
 	var cloned []string
 	for _, t := range targets {
-		if isDir(t.repoPath) {
+		// An empty directory that was cloned into is already in d.repos.
+		if isGitRepo(t.repoPath) && !slices.Contains(d.repos, t.repoPath) {
 			cloned = append(cloned, t.repoPath)
 		}
 	}
@@ -289,23 +299,28 @@ func (d *Dotfiles) runRepoActions(actions []Action) {
 
 // repoEntry is a repository known from the names list, from d.repos, or both.
 type repoEntry struct {
-	name   string
-	path   string
-	cloned bool
-	listed bool // in repositories.names
+	name    string
+	path    string
+	cloned  bool // path is a git repository
+	blocked bool // path is a directory that is not empty and not a git repository
+	listed  bool // in repositories.names
+}
+
+func newRepoEntry(name, path string) *repoEntry {
+	cloned := isGitRepo(path)
+	return &repoEntry{name: name, path: path, cloned: cloned, blocked: !cloned && isDir(path) && !isEmptyDir(path)}
 }
 
 func (d *Dotfiles) repoEntries(set *repoSet) []repoEntry {
 	byName := make(map[string]*repoEntry)
 	for _, path := range d.repos {
 		name := filepath.Base(path)
-		byName[name] = &repoEntry{name: name, path: path, cloned: isDir(path)}
+		byName[name] = newRepoEntry(name, path)
 	}
 	for _, name := range set.names {
 		e, ok := byName[name]
 		if !ok {
-			path := filepath.Join(d.ReposPath, name)
-			e = &repoEntry{name: name, path: path, cloned: isDir(path)}
+			e = newRepoEntry(name, filepath.Join(d.ReposPath, name))
 			byName[name] = e
 		}
 		e.listed = true
